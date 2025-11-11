@@ -1,7 +1,7 @@
 import logging
-
+import asyncio  # <--- IMPORT ADDED
 from dotenv import load_dotenv
-
+from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
@@ -18,6 +18,7 @@ from livekit.agents import (
 from livekit.agents.llm import function_tool
 from livekit.plugins import silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
+from agents.extensions.interrupt_handler.livekit_interrupt_handler import InterruptHandler
 
 # uncomment to enable Krisp background voice/noise cancellation
 # from livekit.plugins import noise_cancellation
@@ -74,29 +75,65 @@ async def entrypoint(ctx: JobContext):
         "room": ctx.room.name,
     }
     session = AgentSession(
-        # Speech-to-text (STT) is your agent's ears, turning the user's speech into text that the LLM can understand
-        # See all available models at https://docs.livekit.io/agents/models/stt/
+        # Speech-to-text (STT) ...
         stt="assemblyai/universal-streaming:en",
-        # A Large Language Model (LLM) is your agent's brain, processing user input and generating a response
-        # See all available models at https://docs.livekit.io/agents/models/llm/
+        # A Large Language Model (LLM) ...
         llm="openai/gpt-4.1-mini",
-        # Text-to-speech (TTS) is your agent's voice, turning the LLM's text into speech that the user can hear
-        # See all available models as well as voice selections at https://docs.livekit.io/agents/models/tts/
+        # Text-to-speech (TTS) ...
         tts="cartesia/sonic-2:9626c31c-bec5-4cca-baa8-f8ba9e84c8bc",
-        # VAD and turn detection are used to determine when the user is speaking and when the agent should respond
-        # See more at https://docs.livekit.io/agents/build/turns
+        # VAD and turn detection ...
         turn_detection=MultilingualModel(),
         vad=ctx.proc.userdata["vad"],
-        # allow the LLM to generate a response while waiting for the end of turn
-        # See more at https://docs.livekit.io/agents/build/audio/#preemptive-generation
+        # allow the LLM to generate a response ...
         preemptive_generation=True,
-        # sometimes background noise could interrupt the agent session, these are considered false positive interruptions
-        # when it's detected, you may resume the agent's speech
-        resume_false_interruption=True,
+        # sometimes background noise ...
+        resume_false_interruption=False,
         false_interruption_timeout=1.0,
     )
 
-    # log metrics as they are emitted, and total usage after session is over
+    #
+    # ---- START OF ADDED CODE ----
+    #
+    logger.info("Initializing InterruptHandler...")
+
+    def is_agent_speaking_callback():
+        return session.is_playing
+
+    def on_agent_stop_callback():
+        session.stop_speech()
+
+    handler = InterruptHandler(
+        is_agent_speaking_cb=is_agent_speaking_callback,
+        on_agent_stop_cb=on_agent_stop_callback,
+        ignored_words=['uh', 'umm', 'hmm', 'haan'],
+        command_keywords=['stop', 'wait', 'pause', 'hold on']
+    )
+    logger.info("InterruptHandler initialized.")
+
+    # This is the async helper function that will process the transcripts
+    async def process_stt_data(transcripts: list[rtc.Transcription]):
+        for transcript in transcripts:
+            if not transcript.text:
+                continue
+
+            asr_event = {
+                "text": transcript.text,
+                "confidence": transcript.confidence,
+                "is_final": transcript.is_final
+            }
+            await handler.handle_asr_event(asr_event)
+
+    # This is the SYNCHRONOUS callback that the event listener expects
+    @session.on("stt_data")
+    def on_stt_data_sync(transcripts: list[rtc.Transcription]):
+        # Launch the async helper function as a new task
+        asyncio.create_task(process_stt_data(transcripts))
+
+    #
+    # ---- END OF ADDED CODE ----
+    #
+
+    # log metrics as they are emitted...
     usage_collector = metrics.UsageCollector()
 
     @session.on("metrics_collected")
@@ -108,15 +145,13 @@ async def entrypoint(ctx: JobContext):
         summary = usage_collector.get_summary()
         logger.info(f"Usage: {summary}")
 
-    # shutdown callbacks are triggered when the session is over
     ctx.add_shutdown_callback(log_usage)
 
     await session.start(
         agent=MyAgent(),
         room=ctx.room,
         room_input_options=RoomInputOptions(
-            # uncomment to enable Krisp BVC noise cancellation
-            # noise_cancellation=noise_cancellation.BVC(),
+            # ...
         ),
         room_output_options=RoomOutputOptions(transcription_enabled=True),
     )

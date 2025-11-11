@@ -30,6 +30,53 @@ agents that can see, hear, and understand.
 
 <!--END_DESCRIPTION-->
 
+---
+
+## Feature: `feature/livekit-interrupt-handler-sarvesh`
+
+[cite_start]This feature implements an intelligent interruption handler as required by the SalesCode.ai Final Round Qualifier[cite: 1].
+
+### What Changed
+
+* [cite_start]**`agents/extensions/interrupt_handler/livekit_interrupt_handler.py`**: Added a new, self-contained Python module [cite: 141-492] that provides the `InterruptHandler` class.
+* **`examples/voice_agents/basic_agent.py`**: Modified this example agent to integrate the handler.
+    * Imported the `InterruptHandler`.
+    * Initialized the handler after `AgentSession` was created.
+    * Registered a synchronous callback for the `@session.on("stt_data")` event to forward all STT/ASR transcripts to the handler.
+    * Passed `session.is_playing` and `session.stop_speech` as callbacks to the handler.
+    * Disabled the default `resume_false_interruption` to allow the new handler to take full control.
+
+### What Works
+
+* [cite_start]**Filler Word Rejection**: The agent correctly ignores filler words ("uh", "umm", "hmm", "haan") *while it is speaking*[cite: 17, 18].
+* **Valid Interruption**: The agent correctly stops speaking immediately when a real interruption ("stop", "wait") is detected[cite: 19].
+* [cite_start]**Agent Quiet State**: The agent correctly processes filler words as normal user speech when the agent is quiet[cite: 21].
+* [cite_start]**Bonus: Dynamic API**: The handler includes the optional bonus feature to update the ignored words list at runtime via an HTTP API [cite: 52, 643-645].
+
+### Known Issues
+
+* The runtime API (on port 8081) will conflict if multiple agents are run on the same machine. This is expected for this demo.
+
+### Steps to Test
+
+1.  Ensure all dependencies are installed (`pip install -e .` and `pip install -r examples/voice_agents/requirements.txt`).
+2.  Ensure a `.env` file exists in the `examples` folder with the required API keys (LiveKit, OpenAI, AssemblyAI, Cartesia).
+3.  Run the agent from the root directory:
+    ```bash
+    python examples/voice_agents/basic_agent.py start
+    ```
+4.  Join the LiveKit room as a user.
+5.  **Test Case 1 (Filler):** While the agent is speaking, say "umm" or "hmm".
+    * **Expected:** Agent continues speaking. Logs show "Ignored filler".
+6.  **Test Case 2 (Interruption):** While the agent is speaking, say "stop" or "wait".
+    * **Expected:** Agent stops speaking immediately. Logs show "Valid interruption".
+
+### Environment Details
+
+* **Python:** 3.9+
+* **Dependencies:** `livekit-agents`, `python-dotenv`, `aiohttp` (for optional API).
+* **Config:** Requires `.env` file in the `examples` folder with API keys for LiveKit, LLM, STT, and TTS.
+
 ## Features
 
 - **Flexible integrations**: A comprehensive ecosystem to mix and match the right STT, LLM, TTS, and Realtime API to suit your use case.
